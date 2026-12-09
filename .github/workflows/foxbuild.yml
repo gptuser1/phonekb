@@ -1,0 +1,173 @@
+name: foxbuild
+
+# 自用出包工作流（fork 版 phonekb）。基于作者 build.yml 适配：
+#   - 变体：assembleDebug，和作者发布的包一致（debug 带签名、可安装）。
+#   - 固定 debug keystore（ci/debug.keystore）保证每次 CI 产物同签名、可覆盖安装。
+#   - versionCode = 0x000000ff + run_number（256 起，单调）；versionName = git describe + -ci.<build>。
+#   - applicationId 带 .forkbyfox 后缀，和上游包共存。
+#   - ci-latest 滚动 tag 发布同名产物 + .sha256。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag; leave empty to update ci-latest"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: foxbuild-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # versionCode = 0x000000ff + run_number，单调不倒退；versionName 带 git 追溯。
+      - name: Derive version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          RUN_NUMBER="${RUN_NUMBER:-1}"
+          VERSION_CODE=$(( 0x000000ff + RUN_NUMBER ))
+          DESC="$(git describe --tags --always --long --abbrev=8 2>/dev/null || echo "nogit")"
+          VERSION_NAME="${DESC}-ci.${RUN_NUMBER}"
+          echo "VERSION_CODE=$VERSION_CODE"
+          echo "VERSION_NAME=$VERSION_NAME"
+          if [[ -n "${GITHUB_ENV:-}" ]]; then
+            {
+              echo "VERSION_CODE=$VERSION_CODE"
+              echo "VERSION_NAME=$VERSION_NAME"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # ubuntu-latest 自带 Android SDK；sdkmanager 定位后补装本项目所需平台/工具。
+      - name: Install SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then SDKMAN="$(command -v sdkmanager || true)"; SDKMANAGER="$SDKMAN"; fi
+          echo "using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.1.0" || true
+          test -d "$SDK_ROOT/platforms/android-36"
+          test -d "$SDK_ROOT/build-tools/36.1.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      # 签名由 app/build.gradle 的 signingConfigs.foxdebug 显式指向 ci/debug.keystore，
+      # 不依赖 AGP 的默认 debug keystore，保证 CI 每次产物同签名、可覆盖安装。
+
+      - name: Build debug APK
+        env:
+          VERSION_CODE: ${{ env.VERSION_CODE }}
+          VERSION_NAME: ${{ env.VERSION_NAME }}
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
+
+      # 签名漂移会在手机上因 signature mismatch 装不上，构建阶段就拦截。
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee certs.txt
+          EXPECTED="a3058997ee24fe96438b6f22cfdc6125a9b119f1b8e716085fd38804c5ab12c5"
+          grep -qi "$EXPECTED" certs.txt || {
+            echo "APK signature does not match ci/debug.keystore" >&2
+            exit 1
+          }
+
+      - name: Collect artifact
+        id: meta
+        env:
+          VERSION_NAME: ${{ env.VERSION_NAME }}
+          VERSION_CODE: ${{ env.VERSION_CODE }}
+        run: |
+          set -euo pipefail
+          NAME="phonekb-universal-ci-latest.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$NAME"
+          sha256sum "$NAME" > "$NAME.sha256"
+          {
+            echo "version=$VERSION_NAME"
+            echo "code=$VERSION_CODE"
+            echo "name=$NAME"
+          } >> "$GITHUB_OUTPUT"
+          ls -lh "$NAME"
+          cat "$NAME.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: phonekb-universal-ci-latest
+          path: |
+            ${{ steps.meta.outputs.name }}
+            ${{ steps.meta.outputs.name }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          NAME: ${{ steps.meta.outputs.name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          CODE: ${{ steps.meta.outputs.code }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="ci-latest"
+          fi
+
+          if [ "$TAG" = "ci-latest" ]; then
+            PRERELEASE="--prerelease"
+          else
+            PRERELEASE=""
+          fi
+
+          NOTES=$(cat <<EOF
+          PhoneKB foxbuild (fork, debug build).
+
+          - Application ID: com.phonekb.forkbyfox
+          - Version: ${VERSION} (versionCode ${CODE})
+          - Commit: ${GITHUB_SHA}
+          - Signature: shared debug keystore, installable over previous foxbuild builds
+          - Verify with the accompanying .sha256 file
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$NAME" "$NAME.sha256" --clobber
+            gh release edit "$TAG" --title "$TAG" --notes "$NOTES" $PRERELEASE
+          else
+            gh release create "$TAG" "$NAME" "$NAME.sha256" \
+              --title "$TAG" --notes "$NOTES" $PRERELEASE
+          fi

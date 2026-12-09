@@ -7,14 +7,33 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.phonekb'
+        // foxbuild fork: own application id so it coexists with the upstream package.
+        applicationId 'com.phonekb.forkbyfox'
         minSdk 28
         targetSdk 36
-        versionCode 83
-        versionName '0.42.0'
+        // Injected by foxbuild (0xff + run_number); fall back to upstream values locally.
+        def envCode = System.getenv("VERSION_CODE")
+        def envName = System.getenv("VERSION_NAME")
+        versionCode = envCode ? envCode.toInteger() : 83
+        versionName = envName ? envName : "0.42.0"
+    }
+
+    // foxbuild: sign debug builds with the repo-committed keystore so CI output
+    // is reproducible and installable over previous builds. Explicit signingConfig
+    // is required because AGP does not reliably pick up a copied ~/.android/debug.keystore.
+    signingConfigs {
+        foxdebug {
+            storeFile file("../ci/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.foxdebug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
