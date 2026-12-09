@@ -18,7 +18,22 @@ android {
         versionName = envName ? envName : "0.42.0"
     }
 
+    // foxbuild: sign debug builds with the repo-committed keystore so CI output
+    // is reproducible and installable over previous builds. Explicit signingConfig
+    // is required because AGP does not reliably pick up a copied ~/.android/debug.keystore.
+    signingConfigs {
+        foxdebug {
+            storeFile file("../ci/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig signingConfigs.foxdebug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

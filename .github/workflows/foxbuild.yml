@@ -80,12 +80,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      # AGP debug 构建默认使用 ~/.android/debug.keystore；用仓库固定 keystore 覆盖它，
-      # 保证每次构建的签名一致，手机上可覆盖安装。
-      - name: Use the shared debug keystore
-        run: |
-          mkdir -p "$HOME/.android"
-          cp ci/debug.keystore "$HOME/.android/debug.keystore"
+      # 签名由 app/build.gradle 的 signingConfigs.foxdebug 显式指向 ci/debug.keystore，
+      # 不依赖 AGP 的默认 debug keystore，保证 CI 每次产物同签名、可覆盖安装。
 
       - name: Build debug APK
         env:
