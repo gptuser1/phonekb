@@ -12,8 +12,10 @@ android {
         minSdk 28
         targetSdk 36
         // Injected by foxbuild (0xff + run_number); fall back to upstream values locally.
-        versionCode (System.getenv("VERSION_CODE") ?: "83").toInteger()
-        versionName System.getenv("VERSION_NAME") ?: "0.42.0"
+        def envCode = System.getenv("VERSION_CODE")
+        def envName = System.getenv("VERSION_NAME")
+        versionCode = envCode ? envCode.toInteger() : 83
+        versionName = envName ? envName : "0.42.0"
     }
 
     buildTypes {
