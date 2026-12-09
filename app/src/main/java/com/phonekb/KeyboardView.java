@@ -49,32 +49,52 @@ public class KeyboardView extends View {
     private static final int TYPE_PAGE = 5;
     private static final int TYPE_TOGGLE = 6;
     private static final int TYPE_LABEL = 7;
+    private static final int TYPE_CAPS = 8;
+    private static final int TYPE_FN = 9;
+
+    /** Fixed width of the arrow keys, in dp, shared by both rows for alignment. */
+    private static final float ArrowWidthDp = 28f;
 
     private static final class Key {
         final String label;
+        /** Value shown while Shift is latched or Caps Lock is on; null when unchanged. */
+        final String shiftLabel;
         final int type;
         final int usage;
         final int modBit;
         final int chipMods;
         final float weight;
+        /** Fixed width in dp; 0 means scale with {@link #weight} like the other keys. */
+        final float fixedWidthDp;
         /** T9 pads only: the letters behind this digit ("abc", "pqrs" …); null elsewhere. */
         final String letters;
         /** T9 pads only: the digit usage sent when the pad is held down. */
         final int digitUsage;
+        /** Fn layer: usage sent while Fn is latched (F1..F12); 0 means no Fn mapping. */
+        int fnUsage;
+        /** Fn layer: face shown while Fn is latched; null falls back to the label. */
+        String fnLabel;
         final RectF rect = new RectF();
 
         Key(String label, int type, int usage, int modBit, int chipMods, float weight) {
-            this(label, type, usage, modBit, chipMods, weight, null, 0);
+            this(label, type, usage, modBit, chipMods, weight, null, 0, null, 0f);
         }
 
         Key(String label, int type, int usage, int modBit, int chipMods, float weight,
                 String letters, int digitUsage) {
+            this(label, type, usage, modBit, chipMods, weight, letters, digitUsage, null, 0f);
+        }
+
+        Key(String label, int type, int usage, int modBit, int chipMods, float weight,
+                String letters, int digitUsage, String shiftLabel, float fixedWidthDp) {
             this.label = label;
+            this.shiftLabel = shiftLabel;
             this.type = type;
             this.usage = usage;
             this.modBit = modBit;
             this.chipMods = chipMods;
             this.weight = weight;
+            this.fixedWidthDp = fixedWidthDp;
             this.letters = letters;
             this.digitUsage = digitUsage;
         }
@@ -119,6 +139,8 @@ public class KeyboardView extends View {
     /** Touch tolerance: a press survives the finger wobbling this far outside the key rect. */
     private final float slop;
     private int latchMods;
+    private boolean capsOn;
+    private boolean fnOn;
     private Key activeKey;
     private Key flashChip;
     /** Debug: --ei keylog 1 logs every hit / move-out / release with coordinates (tag PhoneKB-KB). */
@@ -241,13 +263,46 @@ public class KeyboardView extends View {
     }
 
     private Key key(String label, int usage, float weight) {
-        Key k = new Key(label, TYPE_KEY, usage, 0, 0, weight);
-        keys.add(k);
-        return k;
+        return key(label, usage, weight, null, 0f);
     }
 
     private Key key(String label, int usage) {
         return key(label, usage, 1f);
+    }
+
+    /** A key whose face changes to {@code shiftLabel} while Shift/Caps is active. */
+    private Key key(String label, int usage, String shiftLabel) {
+        return key(label, usage, 1f, shiftLabel, 0f);
+    }
+
+    private Key key(String label, int usage, float weight, String shiftLabel, float fixedWidthDp) {
+        Key k = new Key(label, TYPE_KEY, usage, 0, 0, weight, null, 0, shiftLabel, fixedWidthDp);
+        keys.add(k);
+        return k;
+    }
+
+    /** Fixed-width key: does not scale with the row, e.g. the arrow cluster. */
+    private Key fixedKey(String label, int usage, float widthDp) {
+        return key(label, usage, 1f, null, widthDp);
+    }
+
+    private Key caps() {
+        Key k = new Key("Caps", TYPE_CAPS, HidConstants.KEY_CAPS_LOCK, 0, 0, 1.1f);
+        keys.add(k);
+        return k;
+    }
+
+    private Key fn(float widthDp) {
+        Key k = new Key("Fn", TYPE_FN, 0, 0, 0, 1f, null, 0, null, widthDp);
+        keys.add(k);
+        return k;
+    }
+
+    /** Adds an Fn-layer mapping (face + usage) to an existing key. */
+    private Key withFn(Key k, String fnLabel, int fnUsage) {
+        k.fnLabel = fnLabel;
+        k.fnUsage = fnUsage;
+        return k;
     }
 
     private Key mod(String label, int bit, float weight) {
@@ -335,7 +390,13 @@ public class KeyboardView extends View {
         }
 
         List<Key> r1 = new ArrayList<>();
-        for (int i = 0; i < 10; i++) r1.add(key(String.valueOf((i + 1) % 10), HidConstants.KEY_1 + i));
+        String[] digitShift = {"!", "@", "#", "$", "%", "^", "&", "*", "(", ")"};
+        for (int i = 0; i < 10; i++) {
+            Key k = key(String.valueOf((i + 1) % 10), HidConstants.KEY_1 + i, digitShift[i]);
+            // Fn latches the digit row to F1..F10.
+            withFn(k, "F" + (i + 1), HidConstants.KEY_F1 + i);
+            r1.add(k);
+        }
         r1.add(key("⌫", HidConstants.KEY_BACKSPACE, 1.3f));
         row(0.9f, r1);
 
@@ -345,35 +406,48 @@ public class KeyboardView extends View {
                 HidConstants.KEY_R, HidConstants.KEY_T, HidConstants.KEY_Y,
                 HidConstants.KEY_U, HidConstants.KEY_I, HidConstants.KEY_O,
                 HidConstants.KEY_P};
+        String qwertyChars = "qwertyuiop";
         for (int i = 0; i < qwerty.length; i++) {
-            r2.add(key(String.valueOf("qwertyuiop".charAt(i)), qwerty[i]));
+            char c = qwertyChars.charAt(i);
+            Key k = key(String.valueOf(c), qwerty[i], String.valueOf(Character.toUpperCase(c)));
+            // Fn turns O and P into F11 and F12.
+            if (c == 'o') withFn(k, "F11", HidConstants.KEY_F11);
+            else if (c == 'p') withFn(k, "F12", HidConstants.KEY_F12);
+            r2.add(k);
         }
-        r2.add(key("\\", HidConstants.KEY_BACKSLASH));
+        r2.add(key("\\", HidConstants.KEY_BACKSLASH, "|"));
         row(1f, r2);
 
         List<Key> r3 = new ArrayList<>();
+        r3.add(caps());
         int[] home = {HidConstants.KEY_A, HidConstants.KEY_S, HidConstants.KEY_D,
                 HidConstants.KEY_F, HidConstants.KEY_G, HidConstants.KEY_H,
                 HidConstants.KEY_J, HidConstants.KEY_K, HidConstants.KEY_L};
+        String homeChars = "asdfghjkl";
         for (int i = 0; i < home.length; i++) {
-            r3.add(key(String.valueOf("asdfghjkl".charAt(i)), home[i]));
+            char c = homeChars.charAt(i);
+            r3.add(key(String.valueOf(c), home[i], String.valueOf(Character.toUpperCase(c))));
         }
-        r3.add(key("'", HidConstants.KEY_APOSTROPHE));
-        r3.add(key("Enter", HidConstants.KEY_ENTER, 1.7f));
+        r3.add(key("'", HidConstants.KEY_APOSTROPHE, "\""));
+        r3.add(key("↵", HidConstants.KEY_ENTER, 1.7f));
         row(1f, r3);
 
+        // The arrow cluster uses a fixed dp width on both rows so ↑ sits directly above ↓.
+        final float arrowW = ArrowWidthDp;
         List<Key> r4 = new ArrayList<>();
         r4.add(mod("Shift", HidConstants.MOD_LEFT_SHIFT, 1.55f));
         int[] bottom = {HidConstants.KEY_Z, HidConstants.KEY_X, HidConstants.KEY_C,
                 HidConstants.KEY_V, HidConstants.KEY_B, HidConstants.KEY_N,
                 HidConstants.KEY_M};
+        String bottomChars = "zxcvbnm";
         for (int i = 0; i < bottom.length; i++) {
-            r4.add(key(String.valueOf("zxcvbnm".charAt(i)), bottom[i]));
+            char c = bottomChars.charAt(i);
+            r4.add(key(String.valueOf(c), bottom[i], String.valueOf(Character.toUpperCase(c))));
         }
-        r4.add(key(",", HidConstants.KEY_COMMA));
-        r4.add(key(".", HidConstants.KEY_DOT));
-        r4.add(key("/", HidConstants.KEY_SLASH));
-        r4.add(key("↑", HidConstants.KEY_UP));
+        // Trailing three keys fixed-width and right-aligned like r5's arrows, so ↑ sits over ↓.
+        r4.add(key("/", HidConstants.KEY_SLASH, 1f, "?", arrowW));
+        r4.add(fixedKey("↑", HidConstants.KEY_UP, arrowW));
+        r4.add(fn(arrowW));
         row(1f, r4);
 
         List<Key> r5 = new ArrayList<>();
@@ -381,9 +455,9 @@ public class KeyboardView extends View {
         r5.add(mod("Alt", HidConstants.MOD_LEFT_ALT, 1.1f));
         r5.add(mod("Win", HidConstants.MOD_LEFT_GUI, 1.1f));
         r5.add(key("Space", HidConstants.KEY_SPACE, 4.1f));
-        r5.add(key("←", HidConstants.KEY_LEFT));
-        r5.add(key("↓", HidConstants.KEY_DOWN));
-        r5.add(key("→", HidConstants.KEY_RIGHT));
+        r5.add(fixedKey("←", HidConstants.KEY_LEFT, arrowW));
+        r5.add(fixedKey("↓", HidConstants.KEY_DOWN, arrowW));
+        r5.add(fixedKey("→", HidConstants.KEY_RIGHT, arrowW));
         row(1f, r5);
     }
 
@@ -643,12 +717,16 @@ public class KeyboardView extends View {
             List<Key> rowKeys = rows.get(r);
             float rowH = unitH * rowWeights.get(r);
             float units = 0;
-            for (Key k : rowKeys) units += k.weight;
+            float fixedPx = 0;
+            for (Key k : rowKeys) {
+                if (k.fixedWidthDp > 0f) fixedPx += Ui.dp(getContext(), k.fixedWidthDp);
+                else units += k.weight;
+            }
             float usable = getWidth() - pad * 2 - gap * (rowKeys.size() - 1);
-            float u = usable / units;
+            float u = units > 0f ? (usable - fixedPx) / units : 0f;
             float x = pad;
             for (Key k : rowKeys) {
-                float kw = u * k.weight;
+                float kw = k.fixedWidthDp > 0f ? Ui.dp(getContext(), k.fixedWidthDp) : u * k.weight;
                 k.rect.set(x, y, x + kw, y + rowH);
                 x += kw + gap;
             }
@@ -698,10 +776,14 @@ public class KeyboardView extends View {
         float baseSize = labelPaint.getTextSize();
         float darkBase = darkLabelPaint.getTextSize();
         float minKeyLabel = Ui.dp(getContext(), 7);
+        boolean shifted = (latchMods & (HidConstants.MOD_LEFT_SHIFT | HidConstants.MOD_RIGHT_SHIFT)) != 0;
         for (Key k : keys) {
             boolean latched = k.type == TYPE_MOD && (latchMods & k.modBit) != 0;
+            boolean capsLatched = k.type == TYPE_CAPS && capsOn;
+            boolean fnLatched = k.type == TYPE_FN && fnOn;
             boolean pressed = k == activeKey;
-            Paint fill = latched ? modPaint : (pressed ? keyDownPaint : keyPaint);
+            Paint fill = latched || capsLatched || fnLatched
+                    ? modPaint : (pressed ? keyDownPaint : keyPaint);
             canvas.drawRoundRect(k.rect, radius, radius, fill);
             if (k.letters != null) {
                 float lift = Ui.dp(getContext(), 9);
@@ -711,16 +793,29 @@ public class KeyboardView extends View {
                         chipLabelPaint, k.rect.width() - Ui.dp(getContext(), 8));
                 continue;
             }
-            Paint text = latched ? darkLabelPaint : labelPaint;
-            int len = k.label.length();
+            // Face priority: Fn (F1..F12) > Shift (1 -> !) > Caps (a -> A) > normal.
+            String face = k.label;
+            if (fnOn && k.fnLabel != null) {
+                face = k.fnLabel;
+            } else if (k.shiftLabel != null) {
+                if (shifted) face = k.shiftLabel;
+                else if (capsOn && isUpperLetter(k.shiftLabel)) face = k.shiftLabel;
+            }
+            Paint text = latched || capsLatched || fnLatched ? darkLabelPaint : labelPaint;
+            int len = face.length();
             if (len == 2) labelPaint.setTextSize(Ui.dp(getContext(), 15));
             else if (len > 2) labelPaint.setTextSize(Ui.dp(getContext(), 13));
-            Ui.fitText(text, k.label, k.rect.width() - Ui.dp(getContext(), 5), minKeyLabel);
-            Ui.textCenter(canvas, k.label, k.rect.centerX(), k.rect.centerY(), text);
+            Ui.fitText(text, face, k.rect.width() - Ui.dp(getContext(), 5), minKeyLabel);
+            Ui.textCenter(canvas, face, k.rect.centerX(), k.rect.centerY(), text);
             if (text != labelPaint) text.setTextSize(darkBase);
             labelPaint.setTextSize(baseSize);
         }
         drawT9Popup(canvas);
+    }
+
+    /** True for a single uppercase ASCII letter, so Caps only shifts letters. */
+    private static boolean isUpperLetter(String s) {
+        return s != null && s.length() == 1 && s.charAt(0) >= 'A' && s.charAt(0) <= 'Z';
     }
 
     /** Letter strip that pops above the T9 pad; the picked letter is highlighted. */
@@ -963,6 +1058,15 @@ public class KeyboardView extends View {
                         return true;
                     case TYPE_LABEL:
                         return true;
+                    case TYPE_CAPS:
+                        capsOn = !capsOn;
+                        hid.tapKey(0, HidConstants.KEY_CAPS_LOCK);
+                        invalidate();
+                        return true;
+                    case TYPE_FN:
+                        fnOn = !fnOn;
+                        invalidate();
+                        return true;
                     case TYPE_PAGE:
                         page = k.usage;
                         rebuild();
@@ -996,17 +1100,20 @@ public class KeyboardView extends View {
                             beginT9(k, e.getX());
                             return true;
                         }
+                        int usage = (fnOn && k.fnUsage != 0) ? k.fnUsage : k.usage;
                         long now = SystemClock.uptimeMillis();
-                        if (k.usage == lastUsage && now - lastKeyAt < KEY_DEBOUNCE_MS) {
+                        if (usage == lastUsage && now - lastKeyAt < KEY_DEBOUNCE_MS) {
                             if (keyLog) Log.i(TAG, "debounced " + describe(k));
                             return true;
                         }
-                        lastUsage = k.usage;
+                        lastUsage = usage;
                         lastKeyAt = now;
                         activeKey = k;
                         int mods = k.type == TYPE_SYM ? (latchMods | k.chipMods) : latchMods;
-                        hid.keyboardPress(mods, k.usage);
+                        hid.keyboardPress(mods, usage);
                         latchMods = 0;
+                        // Fn is a one-shot latch like Shift: any key press releases it.
+                        fnOn = false;
                         invalidate();
                         return true;
                     }
