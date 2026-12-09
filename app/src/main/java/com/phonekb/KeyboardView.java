@@ -52,9 +52,6 @@ public class KeyboardView extends View {
     private static final int TYPE_CAPS = 8;
     private static final int TYPE_FN = 9;
 
-    /** Fixed width of the arrow keys, in dp, shared by both rows for alignment. */
-    private static final float ArrowWidthDp = 28f;
-
     private static final class Key {
         final String label;
         /** Value shown while Shift is latched or Caps Lock is on; null when unchanged. */
@@ -64,8 +61,8 @@ public class KeyboardView extends View {
         final int modBit;
         final int chipMods;
         final float weight;
-        /** Fixed width in dp; 0 means scale with {@link #weight} like the other keys. */
-        final float fixedWidthDp;
+        /** Usage of the key in the bottom row whose x/width this key mirrors; 0 if none. */
+        final int alignToUsage;
         /** T9 pads only: the letters behind this digit ("abc", "pqrs" …); null elsewhere. */
         final String letters;
         /** T9 pads only: the digit usage sent when the pad is held down. */
@@ -77,16 +74,16 @@ public class KeyboardView extends View {
         final RectF rect = new RectF();
 
         Key(String label, int type, int usage, int modBit, int chipMods, float weight) {
-            this(label, type, usage, modBit, chipMods, weight, null, 0, null, 0f);
+            this(label, type, usage, modBit, chipMods, weight, null, 0, null, 0);
         }
 
         Key(String label, int type, int usage, int modBit, int chipMods, float weight,
                 String letters, int digitUsage) {
-            this(label, type, usage, modBit, chipMods, weight, letters, digitUsage, null, 0f);
+            this(label, type, usage, modBit, chipMods, weight, letters, digitUsage, null, 0);
         }
 
         Key(String label, int type, int usage, int modBit, int chipMods, float weight,
-                String letters, int digitUsage, String shiftLabel, float fixedWidthDp) {
+                String letters, int digitUsage, String shiftLabel, int alignToUsage) {
             this.label = label;
             this.shiftLabel = shiftLabel;
             this.type = type;
@@ -94,7 +91,7 @@ public class KeyboardView extends View {
             this.modBit = modBit;
             this.chipMods = chipMods;
             this.weight = weight;
-            this.fixedWidthDp = fixedWidthDp;
+            this.alignToUsage = alignToUsage;
             this.letters = letters;
             this.digitUsage = digitUsage;
         }
@@ -263,7 +260,7 @@ public class KeyboardView extends View {
     }
 
     private Key key(String label, int usage, float weight) {
-        return key(label, usage, weight, null, 0f);
+        return key(label, usage, weight, null, 0);
     }
 
     private Key key(String label, int usage) {
@@ -272,18 +269,13 @@ public class KeyboardView extends View {
 
     /** A key whose face changes to {@code shiftLabel} while Shift/Caps is active. */
     private Key key(String label, int usage, String shiftLabel) {
-        return key(label, usage, 1f, shiftLabel, 0f);
+        return key(label, usage, 1f, shiftLabel, 0);
     }
 
-    private Key key(String label, int usage, float weight, String shiftLabel, float fixedWidthDp) {
-        Key k = new Key(label, TYPE_KEY, usage, 0, 0, weight, null, 0, shiftLabel, fixedWidthDp);
+    private Key key(String label, int usage, float weight, String shiftLabel, int alignToUsage) {
+        Key k = new Key(label, TYPE_KEY, usage, 0, 0, weight, null, 0, shiftLabel, alignToUsage);
         keys.add(k);
         return k;
-    }
-
-    /** Fixed-width key: does not scale with the row, e.g. the arrow cluster. */
-    private Key fixedKey(String label, int usage, float widthDp) {
-        return key(label, usage, 1f, null, widthDp);
     }
 
     private Key caps() {
@@ -292,8 +284,9 @@ public class KeyboardView extends View {
         return k;
     }
 
-    private Key fn(float widthDp) {
-        Key k = new Key("Fn", TYPE_FN, 0, 0, 0, 1f, null, 0, null, widthDp);
+    /** Fn latch; alignToUsage mirrors this key's box onto a bottom-row key. */
+    private Key fn(int alignToUsage) {
+        Key k = new Key("Fn", TYPE_FN, 0, 0, 0, 1f, null, 0, null, alignToUsage);
         keys.add(k);
         return k;
     }
@@ -432,8 +425,6 @@ public class KeyboardView extends View {
         r3.add(key("↵", HidConstants.KEY_ENTER, 1.7f));
         row(1f, r3);
 
-        // The arrow cluster uses a fixed dp width on both rows so ↑ sits directly above ↓.
-        final float arrowW = ArrowWidthDp;
         List<Key> r4 = new ArrayList<>();
         r4.add(mod("Shift", HidConstants.MOD_LEFT_SHIFT, 1.55f));
         int[] bottom = {HidConstants.KEY_Z, HidConstants.KEY_X, HidConstants.KEY_C,
@@ -444,20 +435,22 @@ public class KeyboardView extends View {
             char c = bottomChars.charAt(i);
             r4.add(key(String.valueOf(c), bottom[i], String.valueOf(Character.toUpperCase(c))));
         }
-        // Trailing three keys fixed-width and right-aligned like r5's arrows, so ↑ sits over ↓.
-        r4.add(key("/", HidConstants.KEY_SLASH, 1f, "?", arrowW));
-        r4.add(fixedKey("↑", HidConstants.KEY_UP, arrowW));
-        r4.add(fn(arrowW));
+        r4.add(key("/", HidConstants.KEY_SLASH, "?"));
+        // ↑ mirrors ↓'s box; Fn sits directly to its right and mirrors →'s box.
+        // Both are laid out after r5 so their positions come from the anchor keys.
+        r4.add(key("↑", HidConstants.KEY_UP, 1f, null, HidConstants.KEY_DOWN));
+        r4.add(fn(HidConstants.KEY_RIGHT));
         row(1f, r4);
 
+        // r5 is unchanged from the original layout; its ↓/→ are the alignment anchors.
         List<Key> r5 = new ArrayList<>();
         r5.add(mod("Ctrl", HidConstants.MOD_LEFT_CTRL, 1.25f));
         r5.add(mod("Alt", HidConstants.MOD_LEFT_ALT, 1.1f));
         r5.add(mod("Win", HidConstants.MOD_LEFT_GUI, 1.1f));
         r5.add(key("Space", HidConstants.KEY_SPACE, 4.1f));
-        r5.add(fixedKey("←", HidConstants.KEY_LEFT, arrowW));
-        r5.add(fixedKey("↓", HidConstants.KEY_DOWN, arrowW));
-        r5.add(fixedKey("→", HidConstants.KEY_RIGHT, arrowW));
+        r5.add(key("←", HidConstants.KEY_LEFT));
+        r5.add(key("↓", HidConstants.KEY_DOWN));
+        r5.add(key("→", HidConstants.KEY_RIGHT));
         row(1f, r5);
     }
 
@@ -712,26 +705,75 @@ public class KeyboardView extends View {
         for (float f : rowWeights) totalWeight += f;
         if (totalWeight <= 0) return;
         float unitH = (height - gap * (rows.size() - 1)) / totalWeight;
+
+        // Pass 1: lay every row out normally by weight. The bottom row's arrow
+        // keys (↓ / →) get their real boxes here and serve as alignment anchors.
         float y = top;
         for (int r = 0; r < rows.size(); r++) {
             List<Key> rowKeys = rows.get(r);
             float rowH = unitH * rowWeights.get(r);
             float units = 0;
-            float fixedPx = 0;
-            for (Key k : rowKeys) {
-                if (k.fixedWidthDp > 0f) fixedPx += Ui.dp(getContext(), k.fixedWidthDp);
-                else units += k.weight;
-            }
+            for (Key k : rowKeys) units += k.weight;
             float usable = getWidth() - pad * 2 - gap * (rowKeys.size() - 1);
-            float u = units > 0f ? (usable - fixedPx) / units : 0f;
+            float u = units > 0f ? usable / units : 0f;
             float x = pad;
             for (Key k : rowKeys) {
-                float kw = k.fixedWidthDp > 0f ? Ui.dp(getContext(), k.fixedWidthDp) : u * k.weight;
+                float kw = u * k.weight;
                 k.rect.set(x, y, x + kw, y + rowH);
                 x += kw + gap;
             }
             y += rowH + gap;
         }
+
+        // Pass 2: keys with alignToUsage mirror the x/width of that anchor key
+        // in the bottom row (↑ mirrors ↓, Fn mirrors →). The remaining keys on
+        // that row are then re-spread across the space left of the mirrored keys.
+        List<Key> bottom = rows.get(rows.size() - 1);
+        for (int r = 0; r < rows.size(); r++) {
+            List<Key> rowKeys = rows.get(r);
+            if (rowKeys == bottom) continue;
+            float rowY = rowKeys.get(0).rect.top;
+            float rowBottom = rowKeys.get(0).rect.bottom;
+
+            int mirrorCount = 0;
+            for (Key k : rowKeys) {
+                if (k.alignToUsage == 0) continue;
+                Key anchor = findByUsage(bottom, k.alignToUsage);
+                if (anchor == null) continue;
+                // Mirror the anchor's horizontal box; keep this row's vertical box.
+                k.rect.left = anchor.rect.left;
+                k.rect.right = anchor.rect.right;
+                k.rect.top = rowY;
+                k.rect.bottom = rowBottom;
+                mirrorCount++;
+            }
+            if (mirrorCount == 0) continue;
+
+            // Re-spread the non-mirrored keys over [pad, leftmost mirrored key - gap].
+            float limit = getWidth() - pad;
+            for (Key k : rowKeys) {
+                if (k.alignToUsage != 0) limit = Math.min(limit, k.rect.left - gap);
+            }
+            int freeCount = 0;
+            for (Key k : rowKeys) if (k.alignToUsage == 0) freeCount++;
+            float freeUnits = 0;
+            for (Key k : rowKeys) if (k.alignToUsage == 0) freeUnits += k.weight;
+            float freeUsable = limit - pad - gap * Math.max(0, freeCount - 1);
+            float u = freeUnits > 0f ? freeUsable / freeUnits : 0f;
+            float x = pad;
+            for (Key k : rowKeys) {
+                if (k.alignToUsage != 0) continue;
+                float kw = u * k.weight;
+                k.rect.set(x, rowY, x + kw, rowBottom);
+                x += kw + gap;
+            }
+        }
+    }
+
+    /** Finds the first key in a row with the given HID usage. */
+    private static Key findByUsage(List<Key> row, int usage) {
+        for (Key k : row) if (k.usage == usage) return k;
+        return null;
     }
 
     @Override
