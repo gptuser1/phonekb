@@ -7,11 +7,13 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.phonekb'
+        // foxbuild fork: own application id so it coexists with the upstream package.
+        applicationId 'com.phonekb.forkbyfox'
         minSdk 28
         targetSdk 36
-        versionCode 83
-        versionName '0.42.0'
+        // Injected by foxbuild (0xff + run_number); fall back to upstream values locally.
+        versionCode (System.getenv("VERSION_CODE") ?: "83").toInteger()
+        versionName System.getenv("VERSION_NAME") ?: "0.42.0"
     }
 
     buildTypes {
