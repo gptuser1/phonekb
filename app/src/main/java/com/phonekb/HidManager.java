@@ -87,10 +87,11 @@ public final class HidManager {
     private final Object pendingLock = new Object();
     private final java.util.HashMap<Integer, byte[]> pendingReports = new java.util.HashMap<>();
     /**
-     * Keyboard and consumer payloads carry edges (down / up), so coalescing them is wrong: a fast
-     * tap queues "down" and "up" within a few ms and newest-wins used to swallow the down report,
-     * so the host never saw the key at all (v0.41 "点击不灵敏"). Edges keep their order in a small
-     * FIFO; mouse and gamepad frames still coalesce because only their newest state matters.
+     * Keyboard, consumer and gamepad button/hat payloads carry edges (down / up), so coalescing
+     * them is wrong: a fast tap queues "down" and "up" within a few ms and newest-wins used to
+     * swallow the down report, so the host never saw the key at all (keyboard in v0.41, gamepad
+     * now). Edges keep their order in a small FIFO; mouse frames and pure stick movement still
+     * coalesce because only their newest state matters.
      */
     private final java.util.ArrayDeque<EdgeReport> edgeReports = new java.util.ArrayDeque<>();
     private static final int EDGE_QUEUE_MAX = 64;
@@ -98,6 +99,9 @@ public final class HidManager {
     private long lastGamepadSentAt;
     private int lastGamepadButtons = -1;
     private int lastGamepadHat = -1;
+    /** Last gamepad buttons/hat submitted to the queue; used to tell edges from stick-only frames. */
+    private int queuedGamepadButtons = -1;
+    private int queuedGamepadHat = -1;
     /** Hosts poll the HID channel at ~125 Hz; sending faster only burns the Bluetooth queue. */
     private static final long MIN_GAMEPAD_GAP_MS = 4;
     /** Debug switch: logs submit/sent timestamps so a host getevent run can be time-aligned. */
@@ -872,8 +876,21 @@ public final class HidManager {
         }
         synchronized (pendingLock) {
             if (reportId == HidConstants.REPORT_KEYBOARD || reportId == HidConstants.REPORT_CONSUMER) {
-                while (edgeReports.size() >= EDGE_QUEUE_MAX) edgeReports.pollFirst();
-                edgeReports.addLast(new EdgeReport(reportId, data));
+                enqueueEdgeLocked(reportId, data);
+            } else if (reportId == HidConstants.REPORT_GAMEPAD) {
+                int buttons = data.length > 2 ? (data[1] & 0xFF) | ((data[2] & 0xFF) << 8) : 0;
+                int hat = data.length > 0 ? (data[0] & 0x0F) : neutralHat;
+                if (buttons != queuedGamepadButtons || hat != queuedGamepadHat) {
+                    queuedGamepadButtons = buttons;
+                    queuedGamepadHat = hat;
+                    // An edge carries the complete state (buttons + hat + sticks), so any older
+                    // stick-only frame is stale now.
+                    pendingReports.remove(HidConstants.REPORT_GAMEPAD);
+                    enqueueEdgeLocked(reportId, data);
+                } else {
+                    // Pure stick movement: only the newest sample matters.
+                    pendingReports.put(reportId, data);
+                }
             } else {
                 pendingReports.put(reportId, data);
             }
@@ -894,7 +911,13 @@ public final class HidManager {
         return true;
     }
 
-    /** One queued keyboard / consumer payload; edges must be delivered in the order they happened. */
+    /** Appends one edge payload; caller must hold {@link #pendingLock}. */
+    private void enqueueEdgeLocked(int reportId, byte[] data) {
+        while (edgeReports.size() >= EDGE_QUEUE_MAX) edgeReports.pollFirst();
+        edgeReports.addLast(new EdgeReport(reportId, data));
+    }
+
+    /** One queued keyboard / consumer / gamepad payload; edges must be delivered in order. */
     private static final class EdgeReport {
         final int id;
         final byte[] data;
@@ -906,10 +929,9 @@ public final class HidManager {
     }
 
     /**
-     * Drains {@link #edgeReports} in order and {@link #pendingReports} newest state first, retrying
-     * a failed hand-off a few times.
-     * A dropped report used to mean a lost button press; retrying (and letting a newer state replace
-     * an older one) keeps taps reliable without piling up a queue.
+     * Drains {@link #edgeReports} in order (keyboard / consumer / gamepad button edges) and
+     * {@link #pendingReports} newest state first (mouse / pure stick movement), retrying a failed
+     * hand-off a few times. Keeping edge reports in order is what makes a quick tap survive.
      */
     private void flushPending() {
         BluetoothDevice d = host;
@@ -1253,8 +1275,8 @@ public final class HidManager {
      * <p>The pushed in-gamepad buttons are our logical {@code GP_*} mask. On the host side
      * Linux numbers HID gamepad buttons 1-16 and maps them to BTN_GAMEPAD (A), BTN_EAST (B),
      * BTN_C, BTN_NORTH (X), BTN_WEST (Y), BTN_Z, BTN_TL (L1), BTN_TR (R1), BTN_TL2, BTN_TR2,
-     * BTN_SELECT, BTN_START, so A/B/X/Y/L1/R1/SELECT/START must be sent as buttons
-     * 1/2/4/5/7/8/11/12. The d-pad must use the hat switch instead of buttons, otherwise every
+     * BTN_SELECT, BTN_START, BTN_MODE (HOME), so A/B/X/Y/L1/R1/SELECT/START/HOME must be sent as
+     * buttons 1/2/4/5/7/8/11/12/13. The d-pad must use the hat switch instead of buttons, otherwise every
      * button lands four positions off on the host (A shows up as Y, the d-pad presses A/B/X, ...).
      */
     public void sendGamepad(int buttons) {
@@ -1360,6 +1382,7 @@ public final class HidManager {
         if ((buttons & HidConstants.GP_R2) != 0) mask |= 0x0200;     // button 10 -> BTN_TR2 (R2)
         if ((buttons & HidConstants.GP_SELECT) != 0) mask |= 0x0400; // button 11 -> BTN_SELECT
         if ((buttons & HidConstants.GP_START) != 0) mask |= 0x0800;  // button 12 -> BTN_START
+        if ((buttons & HidConstants.GP_GUIDE) != 0) mask |= 0x1000;  // button 13 -> BTN_MODE (Home)
         return mask;
     }
 

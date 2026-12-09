@@ -107,6 +107,7 @@ public final class GamepadMap {
             new Target(43, T_CONSUMER, HidConstants.CONSUMER_VOLUME_UP, 0, GROUP_MEDIA, "音量+"),
             new Target(44, T_CONSUMER, HidConstants.CONSUMER_VOLUME_DOWN, 0, GROUP_MEDIA, "音量−"),
             new Target(45, T_CONSUMER, HidConstants.CONSUMER_MUTE, 0, GROUP_MEDIA, "静音"),
+            new Target(46, T_GAME, HidConstants.GP_GUIDE, 0, GROUP_PAD, "手柄 HOME"),
     };
 
     /** The physical keys of the gamepad page, in the order the mapping dialog lists them. */
@@ -114,7 +115,7 @@ public final class GamepadMap {
             HidConstants.GP_UP, HidConstants.GP_DOWN, HidConstants.GP_LEFT, HidConstants.GP_RIGHT,
             HidConstants.GP_A, HidConstants.GP_B, HidConstants.GP_X, HidConstants.GP_Y,
             HidConstants.GP_L1, HidConstants.GP_R1, HidConstants.GP_L2, HidConstants.GP_R2,
-            HidConstants.GP_SELECT, HidConstants.GP_START,
+            HidConstants.GP_SELECT, HidConstants.GP_START, HidConstants.GP_GUIDE,
     };
 
     private static final String PREFS = "phonekb";
@@ -291,6 +292,7 @@ public final class GamepadMap {
         if (physBit == HidConstants.GP_R2) return "RT";
         if (physBit == HidConstants.GP_SELECT) return "SELECT";
         if (physBit == HidConstants.GP_START) return "START";
+        if (physBit == HidConstants.GP_GUIDE) return "HOME";
         return "按键";
     }
 

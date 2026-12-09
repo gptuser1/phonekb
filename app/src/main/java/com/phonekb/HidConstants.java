@@ -69,6 +69,8 @@ public final class HidConstants {
     /** Analog triggers, sent as HID buttons 9 and 10 (BTN_TL2 / BTN_TR2). */
     public static final int GP_L2 = 0x1000, GP_R2 = 0x2000;
     public static final int GP_SELECT = 0x0400, GP_START = 0x0800;
+    /** Guide / Home, sent as HID button 13 (BTN_MODE). */
+    public static final int GP_GUIDE = 0x4000;
 
     /**
      * Composite HID report descriptor: consumer control, keyboard, mouse and gamepad.

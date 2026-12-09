@@ -30,7 +30,7 @@ import java.util.Map;
 /**
  * Gamepad page, floating "handheld console" layout (PPSSPP / Dolphin style): the movement pad
  * sits in the bottom-left thumb zone, ABXY in the bottom-right, L1/R1 float at the sides and
- * SELECT/START sit in the middle below them. The middle of the page stays empty, so nothing is
+ * SELECT/START/HOME sit in the middle below them. The middle of the page stays empty, so nothing is
  * drawn over the game picture when the tablet mirrors it.
  *
  * <p>The movement pad has two shapes: four direction buttons or a round disc that is held and
@@ -133,11 +133,12 @@ public final class GamepadView extends View {
     private final Btn b = new Btn(HidConstants.GP_B, KIND_FACE, "B", 0xFF5B262B, Ui.TEXT);
     private final Btn select = new Btn(HidConstants.GP_SELECT, KIND_PILL, "SELECT", Ui.KEY, Ui.TEXT);
     private final Btn start = new Btn(HidConstants.GP_START, KIND_PILL, "START", Ui.KEY, Ui.TEXT);
+    private final Btn home = new Btn(HidConstants.GP_GUIDE, KIND_PILL, "HOME", Ui.KEY, Ui.TEXT);
 
     private final Btn l2 = new Btn(HidConstants.GP_L2, KIND_PILL, "LT", Ui.KEY, Ui.TEXT);
     private final Btn r2 = new Btn(HidConstants.GP_R2, KIND_PILL, "RT", Ui.KEY, Ui.TEXT);
 
-    private final Btn[] all = {up, down, left, right, l1, r1, l2, r2, x, y, a, b, select, start};
+    private final Btn[] all = {up, down, left, right, l1, r1, l2, r2, x, y, a, b, select, start, home};
     private final Map<Integer, Btn> pointers = new HashMap<>();
     /** Gamepad buttons sent to the host, i.e. after the per-key mapping. */
     private int mask;
@@ -524,7 +525,7 @@ public final class GamepadView extends View {
         invalidate();
     }
 
-    /** Size factor of the action keys: ABXY, L1/R1, LB/LT, SELECT/START (0.6 - 2.0). */
+    /** Size factor of the action keys: ABXY, L1/R1, LB/LT, SELECT/START/HOME (0.6 - 2.0). */
     public float getBtnScale() {
         return btnScale;
     }
@@ -728,7 +729,7 @@ public final class GamepadView extends View {
         float tpChipTop = landscapeLayout ? (shoulderTop + sh + dp(10)) : dp(10);
         tpChipRect.set(w - dp(e) - tpW, tpChipTop, w - dp(e), tpChipTop + dp(27));
 
-        // --- select / start stay in the top band (portrait: right of the settings chip;
+        // --- select / start / home stay in the top band (portrait: right of the settings chip;
         //     landscape: between the shoulder keys) so they can never collide with the clusters.
         float mh = dp(27) * bs;
         float mw = dp(68) * bs;
@@ -745,10 +746,24 @@ public final class GamepadView extends View {
             menuTop = dp(10);
         }
         float space = Math.max(dp(60), rightBound - leftBound);
-        mw = Math.min(mw, (space - dp(8)) / 2f);
         float menuCx = (leftBound + rightBound) / 2f;
-        select.rect.set(menuCx - dp(4) - mw, menuTop, menuCx - dp(4), menuTop + mh);
-        start.rect.set(menuCx + dp(4), menuTop, menuCx + dp(4) + mw, menuTop + mh);
+        if (landscapeLayout) {
+            // The top band between the shoulder pairs has room for all three keys in one row.
+            float gap = dp(6);
+            mw = Math.min(mw, (space - gap * 2f) / 3f);
+            float left = menuCx - (mw * 3f + gap * 2f) / 2f;
+            select.rect.set(left, menuTop, left + mw, menuTop + mh);
+            home.rect.set(select.rect.right + gap, menuTop, select.rect.right + gap + mw, menuTop + mh);
+            start.rect.set(home.rect.right + gap, menuTop, home.rect.right + gap + mw, menuTop + mh);
+        } else {
+            // Portrait's top band only fits two keys; HOME goes on a second centred row.
+            mw = Math.min(mw, (space - dp(8)) / 2f);
+            select.rect.set(menuCx - dp(4) - mw, menuTop, menuCx - dp(4), menuTop + mh);
+            start.rect.set(menuCx + dp(4), menuTop, menuCx + dp(4) + mw, menuTop + mh);
+            float hw = Math.min(dp(90) * bs, space);
+            float hy = menuTop + mh + dp(8);
+            home.rect.set(menuCx - hw / 2f, hy, menuCx + hw / 2f, hy + mh);
+        }
 
         if (layoutMode == LAYOUT_SKIN) {
             layoutSkin(w, h, unit);
@@ -775,7 +790,7 @@ public final class GamepadView extends View {
         } else {
             tpLeft = dp(e);
             tpRight = w - dp(e);
-            float availTop = select.rect.bottom + dp(14);
+            float availTop = Math.max(select.rect.bottom, home.rect.bottom) + dp(14);
             float availBottom = shoulderTop - dp(14);
             float ph = Math.min(dp(320), availBottom - availTop);
             ph = Math.max(dp(140), ph);
@@ -811,7 +826,7 @@ public final class GamepadView extends View {
         panelRight = Math.min(panelRight, w - dp(8));
         panelRight = Math.max(panelRight, dp(8) + pw);
         float panelLeft = panelRight - pw;
-        // Landscape: the pad sits right under the shoulder row (L1/SELECT/START/R1) and runs almost to
+        // Landscape: the pad sits right under the shoulder row (L1/SELECT/START/HOME/R1) and runs almost to
         // the bottom edge, which is what makes it feel like a real controller panel. Only when the user
         // drags it so far right that it would swallow its own toggle chip do we start below the chip.
         // Landscape: the pad is a full-height column on the right (level with the shoulder row and
@@ -1035,12 +1050,20 @@ public final class GamepadView extends View {
             r2.rect.setEmpty();
             select.rect.setEmpty();
             start.rect.setEmpty();
+            home.rect.setEmpty();
         } else {
+            float gap = dp(6);
+            float w3 = Math.min(mw, (bodyRect.width() - dp(24) - gap * 2f) / 3f);
+            w3 = Math.max(dp(34), w3);
             float menuCx = bodyRect.centerX();
             float menuCy = land ? bodyRect.top + dp(10) + mh / 2f
                     : bodyRect.bottom - dp(14) - mh / 2f;
-            select.rect.set(menuCx - dp(6) - mw, menuCy - mh / 2f, menuCx - dp(6), menuCy + mh / 2f);
-            start.rect.set(menuCx + dp(6), menuCy - mh / 2f, menuCx + dp(6) + mw, menuCy + mh / 2f);
+            float left = menuCx - (w3 * 3f + gap * 2f) / 2f;
+            select.rect.set(left, menuCy - mh / 2f, left + w3, menuCy + mh / 2f);
+            home.rect.set(select.rect.right + gap, menuCy - mh / 2f,
+                    select.rect.right + gap + w3, menuCy + mh / 2f);
+            start.rect.set(home.rect.right + gap, menuCy - mh / 2f,
+                    home.rect.right + gap + w3, menuCy + mh / 2f);
         }
         if (debugLog) {
             android.util.Log.d("PhoneKB-GP", "skin land=" + land + " w=" + w + " h=" + h
@@ -1093,7 +1116,7 @@ public final class GamepadView extends View {
 
     /** Items the free layout editor can move; the key names also end up in SharedPreferences. */
     private static final String[] OFFSET_ITEMS =
-            {"pad", "face", "l1", "r1", "l2", "r2", "select", "start", "stickL", "stickR"};
+            {"pad", "face", "l1", "r1", "l2", "r2", "select", "start", "home", "stickL", "stickR"};
 
     private String offsetKey(String name) {
         return "gp_off2" + (layoutMode == LAYOUT_SKIN ? "s" : "f")
@@ -1152,6 +1175,8 @@ public final class GamepadView extends View {
                 select.rect.offset(dx, dy);
             } else if ("start".equals(name)) {
                 start.rect.offset(dx, dy);
+            } else if ("home".equals(name)) {
+                home.rect.offset(dx, dy);
             } else if ("stickL".equals(name)) {
                 stickLRect.offset(dx, dy);
                 stickLZone.offset(dx, dy);
@@ -1233,6 +1258,8 @@ public final class GamepadView extends View {
             out.set(select.rect);
         } else if ("start".equals(name)) {
             out.set(start.rect);
+        } else if ("home".equals(name)) {
+            out.set(home.rect);
         } else if ("stickL".equals(name)) {
             out.set(stickLRect);
         } else if ("stickR".equals(name)) {
@@ -1264,6 +1291,7 @@ public final class GamepadView extends View {
         if (!r2.rect.isEmpty() && r2.rect.contains(px, py)) return "r2";
         if (!select.rect.isEmpty() && select.rect.contains(px, py)) return "select";
         if (!start.rect.isEmpty() && start.rect.contains(px, py)) return "start";
+        if (!home.rect.isEmpty() && home.rect.contains(px, py)) return "home";
         if (!stickLRect.isEmpty() && stickLRect.contains(px, py)) return "stickL";
         if (!stickRRect.isEmpty() && stickRRect.contains(px, py)) return "stickR";
         return null;
@@ -1754,6 +1782,7 @@ public final class GamepadView extends View {
         drawPill(canvas, r2, connected);
         drawPill(canvas, select, connected);
         drawPill(canvas, start, connected);
+        drawPill(canvas, home, connected);
         drawTouchpadOverlay(canvas, connected);
         if (editing) drawEditOverlay(canvas);
     }
